@@ -162,6 +162,7 @@
         button.danger { color: var(--danger); border-color: var(--danger); }
         button.danger:hover { background: rgba(255, 69, 58, 0.10); }
 
+        .icon-only { width: 28px; padding: 0; }
         .ic { width: 15px; height: 15px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
         a, button, input, textarea, select, [tabindex] {
@@ -176,13 +177,20 @@
 
         /* ===== Main grid ===== */
         .main {
-          display: grid;
-          grid-template-columns: minmax(185px, 24%) minmax(0, 1fr) minmax(0, 1fr);
+          display: flex;
           flex: 1;
           min-height: 0;
           overflow: hidden;
           width: 100%;
         }
+        /* Writing-first weights: editor gets more than preview */
+        #history-panel { flex: 0 0 clamp(190px, 17vw, 230px); }
+        #editor-panel  { flex: 1.45 1 0; }
+        #preview-panel { flex: 1 1 0; }
+        .panel.collapsed { display: none; }
+        /* Focus mode: both side panes hidden -> centered measured writing column */
+        .edit-only #editor { max-width: 920px; align-self: center; }
+        .edit-only #editor-panel { justify-content: center; }
         .panel {
           border-right: 1px solid var(--border);
           display: flex;
@@ -440,9 +448,9 @@
             overflow-y: auto;
           }
           .panel { border-right: none; border-bottom: 1px solid var(--border); }
-          #editor-panel { order: 1; height: 52vh; flex: none; min-height: 220px; }
-          #preview-panel { order: 2; min-height: 30vh; }
-          #history-panel { order: 3; min-height: 160px; }
+          #editor-panel { order: 1; height: 50vh; flex: none; min-height: 220px; }
+          #preview-panel { order: 2; flex: none; min-height: 28vh; max-height: 44vh; }
+          #history-panel { order: 3; flex: none; min-height: 160px; max-height: 30vh; }
           #history-list { max-height: 40vh; }
         }
         @media (max-width: 560px) {
@@ -467,6 +475,7 @@
     <symbol id="i-pull" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></symbol>
     <symbol id="i-push" viewBox="0 0 24 24"><path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M4 3h16"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
   </defs>
 </svg>
@@ -479,7 +488,9 @@
     <button id="btn-encrypt" title="Encrypt document with a password"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Encrypt</span></button>
     <button id="btn-share" class="primary" title="Copy shareable URL to clipboard"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span class="lbl">Share</span></button>
     <button id="btn-new" title="New document"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span class="lbl">New</span></button>
-  </div>
+            <button id="btn-panel-history" class="icon-only" title="Toggle history sidebar" aria-pressed="true"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg></button>
+            <button id="btn-panel-preview" class="icon-only" title="Toggle preview pane" aria-pressed="true"><svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg></button>
+          </div>
 </header>
 
 <!-- Git connection bar (shown when git backend is connected) -->
@@ -1132,7 +1143,38 @@ async function init() {
       });
     })();
 
-    window._initReady = init();
+        // Writing comfort: collapsible history/preview, persisted, edit-only focus mode
+    (function () {
+      const KEY = 'smd.ui.v1';
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { saved = {}; }
+      const panels = [
+        { id: 'history-panel', btn: 'btn-panel-history', key: 'history', open: saved.history !== false },
+        { id: 'preview-panel', btn: 'btn-panel-preview', key: 'preview', open: saved.preview !== false },
+      ].map(p => {
+        const panel = document.getElementById(p.id);
+        const btn = document.getElementById(p.btn);
+        p.apply = () => {
+          panel.classList.toggle('collapsed', !p.open);
+          btn.setAttribute('aria-pressed', String(p.open));
+          const editOnly = panels.every(q => !q.open);
+          document.body.classList.toggle('edit-only', editOnly);
+        };
+        btn.addEventListener('click', () => {
+          p.open = !p.open;
+          p.apply();
+          try {
+            const st = {};
+            panels.forEach(q => { st[q.key] = q.open; });
+            localStorage.setItem(KEY, JSON.stringify(st));
+          } catch { /* quota */ }
+        });
+        return p;
+      });
+      panels.forEach(p => p.apply());
+    })();
+
+window._initReady = init();
 </script>
 
 <!-- ── Trystero P2P real-time collaboration ──────────────────────────────────
