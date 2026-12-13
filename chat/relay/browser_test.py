@@ -19,7 +19,7 @@ def call(name, **args):
 try:
     relay = node('fixture.mjs').stdout.readline().strip()
     url = node('host.mjs').stdout.readline().strip()
-    mcp = node('mcp.mjs')
+    mcp = node('http_test_client.mjs' if os.getenv('STRING_HTTP_TEST') else 'mcp.mjs')
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM'))
         a = browser.new_page()

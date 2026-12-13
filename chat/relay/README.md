@@ -23,7 +23,7 @@ Open http://127.0.0.1:8787 and select a relay you trust. For a disposable demo r
 
 4. Call connect_string. Enter its one-use code under **Connect my AI** within five minutes. This grants access to the whole published transcript. Only enter codes from your own local client. read_string returns the last 25 messages. Pass the earliest returned ID as before to page backwards. propose_message accepts body and optional reply event ID. Read the candidate and approve or reject in the browser. Only one candidate can be pending. It expires in five minutes. Disconnecting discards it.
 
-The assistant and local bridge see messages explicitly read and proposed. Neither receives the room key through the tools. The assistant cannot invoke a publication or closure tool. This assumes a trusted local machine and no separate assistant access to browser controls, files or signing keys. No hosted OAuth or remote ChatGPT connector is included.
+The assistant and local bridge see messages explicitly read and proposed. Neither receives the room key through the tools. The assistant cannot invoke a publication or closure tool. This assumes a trusted local machine and no separate assistant access to browser controls, files or signing keys. For ChatGPT, see the [optional remote MCP gateway](REMOTE.md). It requires a separate OAuth issuer and HTTPS endpoint.
 
 ## Browser-only deployment
 
