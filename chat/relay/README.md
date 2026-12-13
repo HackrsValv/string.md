@@ -1,5 +1,7 @@
 # String · ephemeral relay rooms
 
+**[Paste an agent link into an HTTP-capable assistant](AGENT-LINKS.md)** — the Cloudflare Worker build supports presence, history, polling and private proposals without MCP. The static-only build and original localhost host do not expose an agent-link API.
+
 The relay implementation is the default chat path. No application database, registration, hosted model or required String service. One browser signs and encrypts locally. One operator-selected Nostr relay stores events for a room. Each participant can connect their own local stdio assistant, or use the browser alone.
 
 ## Run locally

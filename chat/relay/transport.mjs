@@ -2,6 +2,18 @@ import { filter, open, seal, history } from './protocol.mjs'
 
 // A relay ACK confirms acceptance only. Replay must finish before writes.
 export class Room {
+  agents = new Map()
+  activeAgents() {
+    const active = []
+    for (const [key, a] of this.agents) {
+      if (Date.now() - a.at > 60000) this.agents.delete(key)
+      else if (a.active)
+        active.push(
+          a.body + ' · AI with ' + a.name + ' (' + a.author.slice(0, 8) + ')',
+        )
+    }
+    return active
+  }
   records = new Map()
   delayed = new Map()
   synced = false
@@ -39,6 +51,11 @@ export class Room {
       return
     }
     if (this.disposed || !item) return
+    if (item.type === 'presence') {
+      if (item.at > (this.agents.get(item.author)?.at ?? 0))
+        this.agents.set(item.author, item)
+      return
+    }
     if (this.records.size >= 5000) throw Error('Local event limit reached')
     this.records.set(item.id, item)
     if (this.ready) this.onchange(this.view())
@@ -136,6 +153,7 @@ export class Room {
     this.ws?.close()
     for (const timer of this.delayed.values()) clearTimeout(timer)
     this.delayed.clear()
+    this.agents.clear()
     this.records.clear()
     this.d = this.sk = null
   }

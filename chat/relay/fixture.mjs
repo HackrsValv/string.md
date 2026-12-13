@@ -19,7 +19,7 @@ export async function fixture() {
         for (const event of [...events.values()].reverse()) deliver(ws, event)
         ws.send(JSON.stringify(['EOSE', key]))
       } else if (op === 'EVENT') {
-        events.set(key.id, key)
+        if (key.kind !== 24789) events.set(key.id, key)
         ws.send(JSON.stringify(['OK', key.id, true, '']))
         for (const client of server.clients) deliver(client, key)
       }

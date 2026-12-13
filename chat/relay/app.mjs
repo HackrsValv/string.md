@@ -1,3 +1,4 @@
+import { attachAgent, revoke } from './agent.mjs'
 import { Room } from './transport.mjs'
 import { descriptor, secret, validId, pubkey, hardEnd } from './protocol.mjs'
 const $ = (s) => document.querySelector(s)
@@ -80,6 +81,7 @@ function expire() {
 }
 function end(message) {
   terminal = true
+  revoke()
   bridge?.close()
   room?.dispose()
   invite = room = reply = proposal = null
@@ -98,6 +100,7 @@ $('#cancel').onclick = resetReply
 function render(view, error) {
   if (terminal) return
   if (error) {
+    revoke()
     $('#publish').disabled = true
     show(error)
     $('#status').textContent = 'Offline. Reopen your invitation to reconnect.'
@@ -215,11 +218,12 @@ $('#send').onsubmit = async (e) => {
     show(err)
   }
 }
-function discard() {
+function discard(agent) {
+  if (typeof agent === 'string' && proposal?.agent !== agent) return
   proposal = null
   $('#pending')?.replaceChildren()
 }
-function tool({ name: op, arguments: args = {} }) {
+function tool({ name: op, arguments: args = {} }, agent) {
   const view = room.view()
   if (!room.ready || view.ended) throw Error()
   const messages = view.messages
@@ -246,6 +250,7 @@ function tool({ name: op, arguments: args = {} }) {
   const parent = messages.find((x) => x.id === args.reply)
   if (args.reply !== undefined && !parent) throw Error()
   const current = (proposal = {
+    agent,
     body: args.body,
     reply: parent?.id,
     expires: Date.now() + 300000,
@@ -253,7 +258,12 @@ function tool({ name: op, arguments: args = {} }) {
   const box = add(
     $('#pending'),
     'article',
-    'Private AI proposal · ' + name + ' · ' + view.start.body,
+    'Private AI proposal · ' +
+      (agent || 'MCP') +
+      ' for ' +
+      name +
+      ' · ' +
+      view.start.body,
   )
   if (parent) add(box, 'p', 'Replying to ' + parent.name + ' · ' + parent.body)
   add(box, 'div', current.body)
@@ -299,11 +309,14 @@ $('#pair').onclick = () => {
   }
   ws.onclose = () => {
     bridge = null
-    discard()
+    if (!proposal?.agent) discard()
     if (!terminal) $('#pair').textContent = 'Connect my AI'
   }
 }
+attachAgent({ getRoom: () => room, getName: () => name, tool, discard })
 setInterval(() => {
+  if (room?.ready) $('#agents').textContent = room.activeAgents().join(' · ')
+
   if (proposal && Date.now() >= proposal.expires) discard()
   if (room?.synced && room.view().ended) expire()
   else if (room?.d && Date.now() >= hardEnd(room.d)) end('Room expired.')
