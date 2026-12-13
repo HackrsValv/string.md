@@ -5,6 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "start:chat": "node chat/server.mjs",
+    "test:chat": "node --test chat/test.mjs",
     "dev": "node server.js"
   },
   "dependencies": {
@@ -15,3 +17,4 @@
   },
   "license": "MIT"
 }
+
