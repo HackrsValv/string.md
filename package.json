@@ -8,6 +8,7 @@
     "dev": "node server.js"
   },
   "dependencies": {
+    "lz-string": "^1.5.0",
     "simple-git": "^3.27.0"
   },
   "engines": {
