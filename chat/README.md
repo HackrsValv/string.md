@@ -1,6 +1,10 @@
+# String conversations
+
+**Start here: [Encrypted ephemeral relay rooms](relay/README.md)**. The default `npm run start:chat` uses that implementation. The SQLite prototype below is opt-in only. Existing local databases remain untouched and are never uploaded.
+
 # String conversations · local preview
 
-Use Node 24. From the repository root run `npm run test:chat`, then `npm run start:chat`. No dependency install required. Open http://127.0.0.1:8787 in a regular browser window. The existing editor and Git server are untouched.
+Use Node 24. From the repository root run `node --test chat/test.mjs`, then `npm run start:chat:legacy`. No dependency install required. Open http://127.0.0.1:8787 in a regular browser window. The existing editor and Git server are untouched.
 
 1. Create a room. Open **Invite person** in a separate private browser profile on the same machine. A join link can be used once within 15 minutes. Bookmark the room in each browser after joining.
 2. Select **Connect my AI**. Run `node chat/mcp.mjs pair` and paste the private code in that terminal within five minutes. Do not send it to the model. The adapter creates ~/.string-session.json with mode 0600 and refuses to overwrite an existing file.

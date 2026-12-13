@@ -5,9 +5,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "start:chat": "node chat/server.mjs",
-    "test:chat": "node --test chat/test.mjs",
-    "dev": "node server.js"
+    "start:chat": "node chat/relay/host.mjs",
+    "test:chat": "node --test chat/test.mjs chat/relay/test.mjs",
+    "dev": "node server.js",
+    "start:chat:legacy": "node chat/server.mjs"
   },
   "dependencies": {
     "simple-git": "^3.27.0"
@@ -17,4 +18,3 @@
   },
   "license": "MIT"
 }
-
