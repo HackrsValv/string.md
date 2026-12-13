@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -15,12 +15,30 @@ test('private review, two people, restart and revocation', async (t) => {
     STRING_SESSION: join(dir, 'session'),
   }
   const origin = 'http://127.0.0.1:' + env.PORT
+  const clock = join(dir, 'clock')
+  const preload = join(dir, 'time.cjs')
+  const epoch = Date.now(),
+    day = 86400000
+  function at(offset) {
+    writeFileSync(clock, String(epoch + offset))
+  }
+  at(0)
+  writeFileSync(
+    preload,
+    "const fs=require('node:fs');Date.now=()=>Number(fs.readFileSync(" +
+      JSON.stringify(clock) +
+      ",'utf8'))",
+  )
   let server
   async function start() {
-    server = spawn(process.execPath, ['chat/server.mjs'], {
-      env,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    })
+    server = spawn(
+      process.execPath,
+      ['--require', preload, 'chat/server.mjs'],
+      {
+        env,
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    )
     await Promise.race([
       once(server.stdout, 'data'),
       once(server, 'exit').then(() => {
@@ -52,6 +70,9 @@ test('private review, two people, restart and revocation', async (t) => {
   const owner = await request('/v1/rooms', { title: 'Test', name: 'saint' })
   const base = '/v1/rooms/' + owner.r + '/'
   const call = (op, b, status) => request(base + op, b, owner.cookie, status)
+  const expires = async () => (await call('state')).room.expires - epoch
+  assert.equal(await expires(), day)
+  at(10000)
   const { code } = await call('pair', {})
   async function mcp(lines, pair = false) {
     const p = spawn(
@@ -104,13 +125,20 @@ test('private review, two people, restart and revocation', async (t) => {
   )
   assert.equal((await call('messages')).messages.length, 0)
   await request(base + 'confirm', { p: item.p }, guest.cookie, 404)
+  await request(base + 'close', {}, guest.cookie, 403)
+  assert.equal(await expires(), day)
+  at(20000)
   const confirm = () => call('confirm', { p: item.p })
   assert.deepEqual(
     (await Promise.all([confirm(), confirm()])).map((x) => x.seq),
     [1, 1],
   )
+  at(30000)
+  await confirm()
+  assert.equal(await expires(), day + 20000)
   const reply = { body: 'response', v: 2, k: 'x', reply: 1 }
   await request(base + 'messages', reply, guest.cookie)
+  at(40000)
   await stop()
   await start()
   assert.equal((await request(base + 'messages', reply, guest.cookie)).seq, 2)
@@ -130,4 +158,31 @@ test('private review, two people, restart and revocation', async (t) => {
   await call('revoke', { c: state.clients[0].c })
   assert.equal((await mcp(rpc('read_string', {})))[0], undefined)
   assert.equal((await call('messages')).messages.length, 2)
+
+  assert.equal(await expires(), day + 30000)
+  const create = async () => {
+    const x = await request('/v1/rooms', { title: 'Temporary', name: 'owner' })
+    return (op, data, status) =>
+      request('/v1/rooms/' + x.r + '/' + op, data, x.cookie, status)
+  }
+  const closed = await create(),
+    empty = await create()
+  await closed('close', {})
+  await closed('state', undefined, 401)
+  at(day)
+  await call('messages', { body: 'still active', k: 'day1', v: 2 })
+  at(day + 40000)
+  await empty('messages', { body: 'too late', k: 'expired', v: 1 }, 410)
+  for (let i = 3; i <= 45; i++) {
+    at((i * day) / 2)
+    await call('messages', { body: 'ping', k: 'half' + i, v: 2 })
+  }
+  at(23 * day - 1)
+  await call('messages', { body: 'last', k: 'last', v: 2 })
+  assert.equal(await expires(), 23 * day)
+  at(23 * day)
+  await call('messages', { body: 'too late', k: 'late', v: 2 }, 410)
+  await stop()
+  await start()
+  await call('state', undefined, 401)
 })

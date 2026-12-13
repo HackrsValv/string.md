@@ -29,6 +29,23 @@ CREATE TABLE IF NOT EXISTS codes(r TEXT REFERENCES rooms ON DELETE CASCADE,key T
 CREATE TABLE IF NOT EXISTS items(r TEXT REFERENCES rooms ON DELETE CASCADE,c TEXT,m TEXT,k TEXT,body TEXT,
  reply INTEGER,v INTEGER,expires INTEGER,p TEXT UNIQUE,seq INTEGER,created INTEGER,UNIQUE(c,k),UNIQUE(r,seq));
 `)
+const day = 86400000
+const lifetime = 23 * day
+// The original schema stored exactly creation + 7 days, without sliding.
+if (
+  !db
+    .prepare('PRAGMA table_info(rooms)')
+    .all()
+    .some((x) => x.name === 'created')
+) {
+  db.exec(`BEGIN IMMEDIATE;
+    ALTER TABLE rooms ADD COLUMN created INTEGER;
+    UPDATE rooms SET created=expires-7*${day};
+    UPDATE rooms SET expires=min(expires,created+${lifetime},
+      coalesce((SELECT max(created) FROM items
+                WHERE items.r=rooms.r AND seq IS NOT NULL),created)+${day});
+    COMMIT;`)
+}
 function cleanup() {
   run('DELETE FROM rooms WHERE expires<=?', Date.now())
   run('DELETE FROM codes WHERE expires<=?', Date.now())
@@ -66,7 +83,8 @@ function route(req, res, b) {
           token +
           '; Path=/v1/rooms/' +
           r +
-          '; HttpOnly; SameSite=Strict; Max-Age=604800',
+          '; HttpOnly; SameSite=Strict; Max-Age=' +
+          lifetime / 1000,
       )
       return { r, m, c }
     }
@@ -79,13 +97,7 @@ function route(req, res, b) {
     )
     const r = id(),
       m = id()
-    run(
-      'INSERT INTO rooms VALUES(?,?,?,1,?)',
-      r,
-      b.title,
-      m,
-      now + 7 * 1440 * minute,
-    )
+    run('INSERT INTO rooms VALUES(?,?,?,1,?,?)', r, b.title, m, now + day, now)
     run('INSERT INTO members VALUES(?,?,?)', r, m, name())
     return session(r, m, 'web')
   }
@@ -131,6 +143,18 @@ function route(req, res, b) {
   const room = one('SELECT * FROM rooms WHERE r=?', r)
   check(room.expires > now, 410)
   const web = () => check(!auth, 403)
+  if (post && a === 'close') {
+    web()
+    check(room.owner === m, 403)
+    run('DELETE FROM rooms WHERE r=?', r)
+    return { closed: true }
+  }
+  // Synchronous transaction: only a new publication advances the deadline.
+  function published(seq) {
+    const expires = Math.min(now + day, room.created + lifetime)
+    run('UPDATE rooms SET expires=? WHERE r=?', expires, r)
+    return { seq }
+  }
   if (!post && a === 'state') {
     const members = db
       .prepare('SELECT m,name FROM members WHERE r=? ORDER BY rowid')
@@ -207,7 +231,7 @@ function route(req, res, b) {
     check(item.v === room.v, 409)
     const seq = next()
     run('UPDATE items SET seq=?,created=? WHERE p=?', seq, now, b.p)
-    return { seq }
+    return published(seq)
   }
   check(a === (auth ? 'propose' : 'messages'), 403)
   const { body, k, v, reply = null } = b
@@ -246,7 +270,7 @@ function route(req, res, b) {
     seq,
     now,
   )
-  return auth ? { proposal: p } : { seq }
+  return auth ? { proposal: p } : published(seq)
 }
 
 createServer(async (req, res) => {

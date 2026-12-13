@@ -19,6 +19,13 @@ async function api(url, data) {
         }
       : {},
   )
+  if (
+    r &&
+    (res.status === 401 || (res.status === 410 && url === base + 'state'))
+  ) {
+    endRoom()
+    throw Error('Room expired, closed or unavailable.')
+  }
   if (!res.ok)
     throw Error(
       {
@@ -78,7 +85,7 @@ function render(s) {
     s.members.map((x) => x.name).join(' · ') +
     ' · expires ' +
     new Date(s.room.expires).toLocaleString()
-  $('#invite').hidden = s.room.owner !== s.m
+  $('#close').hidden = $('#invite').hidden = s.room.owner !== s.m
   author()
   $('#clients').replaceChildren()
   for (const client of s.clients)
@@ -102,15 +109,48 @@ function render(s) {
     action(box, 'Reject', () => api(base + 'reject', { p: item.p }))
   }
 }
+let ended = false
+function endRoom() {
+  ended = true
+  state = null
+  last = null
+  $('#room').hidden = true
+  $('textarea').value = ''
+  for (const id of [
+    'feed',
+    'pending',
+    'people',
+    'title',
+    'clients',
+    'code',
+    'author',
+  ])
+    $('#' + id).replaceChildren()
+  $('#error').textContent = 'This room has ended.'
+}
+$('#close').onclick = async () => {
+  if (
+    !confirm('Permanently end this room for everyone and delete its history?')
+  )
+    return
+  try {
+    await api(base + 'close', {})
+    endRoom()
+  } catch (err) {
+    show(err)
+  }
+}
 async function refresh() {
-  if (busy) return
+  if (busy || ended) return
   busy = true
   try {
     const s = await api(base + 'state')
+    if (ended) return
     if (JSON.stringify(s) !== JSON.stringify(state)) render(s)
     let page
     do {
       page = await api(base + 'messages?after=' + cursor)
+      if (ended) return
       for (const row of page.messages) {
         const box = element('article', $('#feed'), '')
         box.id = 'm' + row.seq

@@ -30,9 +30,10 @@
             placeholder="Architecture review"
         /></label>
         <p>
-          Rooms last 7 days from creation. All members, including future members
-          and their AI clients, can read the entire published history. The
-          server sees shared text and proposals.
+          Rooms expire after 24 hours without a published message and always end
+          23 days after creation. All members, including future members and
+          their AI clients, can read the entire published history. The server
+          sees shared text and proposals.
         </p>
         <button id="go">Create room</button>
       </form>
@@ -40,6 +41,7 @@
     <section id="room" hidden>
       <h1 id="title"></h1>
       <p id="people"></p>
+      <button id="close" hidden>End room</button>
       <button id="invite">Invite person</button>
       <button id="pair">Connect my AI</button>
       <output id="code"></output>
