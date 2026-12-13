@@ -472,6 +472,7 @@
     <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
     <symbol id="i-branch" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
     <symbol id="i-clip" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/></symbol>
+    <symbol id="i-shards" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5" opacity=".55"/><rect x="3" y="13" width="8" height="8" rx="1.5" opacity=".55"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></symbol>
     <symbol id="i-pull" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></symbol>
     <symbol id="i-push" viewBox="0 0 24 24"><path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M4 3h16"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
@@ -486,6 +487,7 @@
     <button id="btn-collab" title="Start or join a live P2P collaboration session"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span class="lbl">Live</span></button>
     <button id="btn-git" title="Connect to git backend"><svg class="ic" aria-hidden="true"><use href="#i-branch"/></svg><span class="lbl">Git</span></button>
     <button id="btn-encrypt" title="Encrypt document with a password"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Encrypt</span></button>
+    <button id="btn-shard" title="Shard this document into k-of-n resilient links (Reed-Solomon)"><svg class="ic" aria-hidden="true"><use href="#i-shards"/></svg><span class="lbl">Shards</span></button>
     <button id="btn-share" class="primary" title="Copy shareable URL to clipboard"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span class="lbl">Share</span></button>
     <button id="btn-new" title="New document"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span class="lbl">New</span></button>
             <button id="btn-panel-history" class="icon-only" title="Toggle history sidebar" aria-pressed="true"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg></button>
@@ -546,6 +548,22 @@
 </div>
 
 <!-- Decrypt modal -->
+<div id="modal-shard" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shard-title">
+  <div class="modal">
+    <h2 id="shard-title">Shard Document (k-of-n)</h2>
+    <p>Splits the document into <code>n</code> Reed&ndash;Solomon shard links; any <code>k</code> restore it. Survives lost links.</p>
+    <div style="display:flex; gap:8px">
+      <input type="number" id="shard-k" min="1" max="20" value="3" title="k &mdash; shards needed" aria-label="k (needed)" />
+      <input type="number" id="shard-n" min="2" max="40" value="5" title="n &mdash; shards total" aria-label="n (total)" />
+    </div>
+    <div id="shard-error" class="modal-error"></div>
+    <div class="modal-buttons">
+      <button id="btn-shard-cancel">Cancel</button>
+      <button id="btn-shard-restore">Restore from links&hellip;</button>
+      <button id="btn-shard-ok" class="primary">Create Shard Links</button>
+    </div>
+  </div>
+</div>
 <div id="modal-decrypt" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="decrypt-title">
   <div class="modal">
     <h2 id="decrypt-title">Encrypted document</h2>
@@ -1375,6 +1393,53 @@ document.getElementById('btn-collab-leave').addEventListener('click', () => {
   }
   joinCollabRoom(rid);
 })();
+
+// ── Shard (Reed–Solomon k-of-n) ───────────────────────────────────────────────
+import { shardLinks, restoreFromLinks } from './src/rs.mjs';
+
+const modalShard  = document.getElementById('modal-shard');
+const shardKEl    = document.getElementById('shard-k');
+const shardNEl    = document.getElementById('shard-n');
+const shardErrEl  = document.getElementById('shard-error');
+
+function openShardModal() {
+  shardErrEl.textContent = '';
+  modalShard.classList.remove('hidden');
+  shardKEl.focus();
+}
+function closeShardModal() { modalShard.classList.add('hidden'); }
+
+document.getElementById('btn-shard').addEventListener('click', openShardModal);
+document.getElementById('btn-shard-cancel').addEventListener('click', closeShardModal);
+
+document.getElementById('btn-shard-ok').addEventListener('click', () => {
+  try {
+    shardErrEl.textContent = '';
+    const k = parseInt(shardKEl.value, 10), n = parseInt(shardNEl.value, 10);
+    if (!(k >= 1) || !(n >= k) || n > 40) throw new Error('need 1 <= k <= n (n <= 40)');
+    const links = shardLinks(location.origin + location.pathname, editor.value, k, n - k);
+    // One link per shard — join with newlines, copy all to clipboard, show count in toast.
+    navigator.clipboard.writeText(links.join('\n'))
+      .then(() => window.showToast(`Copied ${n} shard links (any ${k} restore the doc)`))
+      .catch(() => window.showToast('Shards created — clipboard blocked, check console'));
+    console.log(links.join('\n'));
+    closeShardModal();
+  } catch (e) { shardErrEl.textContent = e.message; }
+});
+
+document.getElementById('btn-shard-restore').addEventListener('click', () => {
+  try {
+    shardErrEl.textContent = '';
+    const raw = window.prompt('Paste shard links (one per line, at least k):');
+    if (!raw) return;
+    const links = raw.trim().split(/\s+/).filter(Boolean);
+    const k = parseInt(shardKEl.value, 10) || 3;
+    editor.value = restoreFromLinks(links, k);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    window.showToast('Document restored from ' + links.length + ' links');
+    closeShardModal();
+  } catch (e) { shardErrEl.textContent = 'Restore failed: ' + e.message; }
+});
 </script>
 </body>
 </html>
