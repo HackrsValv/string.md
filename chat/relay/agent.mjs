@@ -5,7 +5,15 @@ export function revoke() {
   current = null
   active?.stop()
 }
-export function attachAgent({ getRoom, getName, tool, discard }) {
+export function attachAgent({
+  getRoom,
+  getName,
+  tool,
+  toolError,
+  discard,
+  observe,
+  hideInvite,
+}) {
   const button = $('#agent'),
     out = $('#agent-link'),
     label = $('#agent-status')
@@ -36,7 +44,7 @@ export function attachAgent({ getRoom, getName, tool, discard }) {
       )
     )
       return
-    $('#code').textContent = ''
+    hideInvite()
     const ws = new WebSocket(
       (location.protocol === 'https:' ? 'wss://' : 'ws://') +
         location.host +
@@ -61,11 +69,14 @@ export function attachAgent({ getRoom, getName, tool, discard }) {
         label.textContent = agent + ' · idle'
     }, 1000)
     const ref = (current = {
+      get name() {
+        return agent
+      },
       stop() {
         clearInterval(clock)
         ws.close()
         presence(false)
-        if (agent) discard(agent)
+        discard(ref)
         out.textContent = ''
         copy.hidden = true
         label.textContent = 'Agent link disconnected.'
@@ -95,34 +106,32 @@ export function attachAgent({ getRoom, getName, tool, discard }) {
       const { id, action, data, before, after } = msg
       let result
       try {
-        if (!room.ready || room.view().ended || Date.now() >= until)
-          throw Error()
+        if (Date.now() >= until) throw Error()
         if (action === 'presence') {
+          if (!room.ready || room.view().ended) throw Error()
           agent = data.name
           out.textContent = ''
           copy.hidden = true
           result = { joined: true }
         } else if (!agent) throw Error()
         else if (action === 'proposals')
-          result = tool({ name: 'propose_message', arguments: data }, agent)
+          result = tool({ name: 'propose_message', arguments: data }, ref)
         else if (action === 'state' || action === 'events/pending') {
-          const ids = room
-            .view()
-            .messages.map((m) => m.id)
-            .join('')
+          const { cursorSource, ...state } = tool(
+            { name: 'read_string', arguments: { before } },
+            ref,
+            action,
+          )
           const digest = await crypto.subtle.digest(
             'SHA-256',
-            new TextEncoder().encode(ids),
+            new TextEncoder().encode(cursorSource),
           )
           const cursor = Array.from(new Uint8Array(digest), (n) =>
             n.toString(16).padStart(2, '0'),
           ).join('')
           result =
             action === 'state'
-              ? {
-                  ...tool({ name: 'read_string', arguments: { before } }),
-                  cursor,
-                }
+              ? { ...state, cursor }
               : { cursor, changed: cursor !== after }
         } else throw Error()
         lastSeen = Date.now()
@@ -131,11 +140,13 @@ export function attachAgent({ getRoom, getName, tool, discard }) {
           lastSent = lastSeen
           presence(true)
         }
-      } catch {
-        result = { error: true }
+      } catch (error) {
+        result = toolError(error)
       }
-      if (current === ref && ws.readyState === 1)
+      if (current === ref && ws.readyState === 1) {
         ws.send(JSON.stringify({ id, result }))
+        observe(ref, result)
+      }
     }
   }
 }

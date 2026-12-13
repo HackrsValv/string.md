@@ -12,6 +12,7 @@ function add(parent, tag, text) {
 let join = location.hash.slice(1)
 history.replaceState(null, '', location.pathname)
 let invite,
+  inviteTimer,
   room,
   name,
   reply,
@@ -19,8 +20,13 @@ let invite,
   proposal,
   sending = false,
   terminal = false
+const agentProposals = new Map()
 const local = location.hostname === '127.0.0.1' && location.protocol === 'http:'
-$('#pair').hidden = !local
+fetch('/capabilities', { mode: 'same-origin' })
+  .then(async (res) => {
+    if (res.ok && (await res.json())?.mcp === true) $('#pair').hidden = false
+  })
+  .catch(() => {})
 const encode = (d) => btoa(JSON.stringify(d))
 function relayURL(value) {
   const url = new URL(value)
@@ -81,10 +87,12 @@ function expire() {
 }
 function end(message) {
   terminal = true
+  hideInvite()
   revoke()
   bridge?.close()
   room?.dispose()
   invite = room = reply = proposal = null
+  agentProposals.clear()
   $('#room').replaceChildren()
   $('#start').replaceChildren()
   $('#error').textContent = message
@@ -172,14 +180,19 @@ $('#create').onsubmit = async (e) => {
     show(err)
   }
 }
+function hideInvite() {
+  clearTimeout(inviteTimer)
+  inviteTimer = undefined
+  $('#code')?.replaceChildren()
+}
+
 $('#invite').onclick = () => {
   const el = $('#code')
-  el.textContent = el.textContent
-    ? ''
-    : location.href.split('#')[0] + '#' + encode(room.d)
-  setTimeout(() => {
-    el.textContent = ''
-  }, 60000)
+  const visible = Boolean(el.textContent)
+  hideInvite()
+  if (visible) return
+  el.textContent = location.href.split('#')[0] + '#' + encode(room.d)
+  inviteTimer = setTimeout(hideInvite, 60000)
 }
 $('#leave').onclick = () => end('Left room.')
 $('#close').onclick = async () => {
@@ -218,48 +231,125 @@ $('#send').onsubmit = async (e) => {
     show(err)
   }
 }
-function discard(agent) {
-  if (typeof agent === 'string' && proposal?.agent !== agent) return
+function proposalState(agent) {
+  if (!agentProposals.has(agent))
+    agentProposals.set(agent, { records: new Map(), revision: 0 })
+  return agentProposals.get(agent)
+}
+
+function recordProposal(agent, record) {
+  const state = proposalState(agent)
+  state.records.set(record.id, record)
+  state.revision++
+}
+
+// Reading consumes the terminal outcomes in that response. Polling only sees
+// the revision, which is independent of whether the agent has read an outcome.
+function observe(agent, result) {
+  const records = agentProposals.get(agent)?.records
+  for (const record of result.proposals ?? [])
+    if (record.status !== 'pending') records?.delete(record.id)
+}
+
+function clearProposal() {
   proposal = null
   $('#pending')?.replaceChildren()
 }
-function tool({ name: op, arguments: args = {} }, agent) {
+
+function discard(agent) {
+  agentProposals.delete(agent)
+  if (proposal?.agent === agent) clearProposal()
+}
+
+function settle(current, status) {
+  if (proposal !== current) return
+  recordProposal(current.agent, { ...current.record, status })
+  clearProposal()
+}
+
+function expireProposal() {
+  if (proposal && !proposal.approving && Date.now() >= proposal.record.expires)
+    settle(proposal, 'expired')
+}
+
+class BrowserToolError extends Error {
+  constructor(error, message, { field, retryable = false } = {}) {
+    super(message)
+    this.result = { error, message, field, retryable }
+  }
+}
+
+function invalidReference(field) {
+  return new BrowserToolError(
+    'invalid_reference', 'Unknown message ID in ' + field + '.', { field },
+  )
+}
+
+function toolError(error) {
+  if (error instanceof BrowserToolError) return error.result
+  return {
+    error: 'unavailable',
+    message: 'Browser or room unavailable.',
+    retryable: true,
+  }
+}
+
+function tool({ name: op, arguments: args = {} }, agent, httpAction) {
+  if (!room?.ready) throw Error()
   const view = room.view()
-  if (!room.ready || view.ended) throw Error()
+  if (view.ended) throw Error()
+  expireProposal()
   const messages = view.messages
   if (op === 'read_string') {
-    const i = args.before
+    const { records, revision } = proposalState(agent)
+    const cursorSource = httpAction
+      ? JSON.stringify([messages.map((m) => m.id), revision])
+      : undefined
+    if (httpAction === 'events/pending') return { cursorSource }
+    const i = args.before != null
       ? messages.findIndex((x) => x.id === args.before)
       : messages.length
-    if (i < 0) throw Error()
+    if (i < 0) throw invalidReference('before')
     return {
       title: view.start.body,
       expires: view.expires,
       messages: messages.slice(Math.max(0, i - 25), i),
       more: i > 25,
+      proposals: [...records.values()],
+      cursorSource,
     }
   }
   if (
     op !== 'propose_message' ||
-    proposal ||
     typeof args.body !== 'string' ||
     !args.body.trim() ||
     args.body.length > 8000
   )
-    throw Error()
+    throw new BrowserToolError('invalid_request', 'Invalid proposal request.')
   const parent = messages.find((x) => x.id === args.reply)
-  if (args.reply !== undefined && !parent) throw Error()
+  if (args.reply !== undefined && !parent) throw invalidReference('reply')
+  if (proposal)
+    throw new BrowserToolError(
+      'proposal_pending', 'A proposal is already pending.', { retryable: true },
+    )
+  const record = {
+    id: crypto.randomUUID(),
+    status: 'pending',
+    expires: Date.now() + 300000,
+  }
+  recordProposal(agent, record)
   const current = (proposal = {
     agent,
     body: args.body,
     reply: parent?.id,
-    expires: Date.now() + 300000,
+    record,
+    approving: false,
   })
   const box = add(
     $('#pending'),
     'article',
     'Private AI proposal · ' +
-      (agent || 'MCP') +
+      agent.name +
       ' for ' +
       name +
       ' · ' +
@@ -267,19 +357,27 @@ function tool({ name: op, arguments: args = {} }, agent) {
   )
   if (parent) add(box, 'p', 'Replying to ' + parent.name + ' · ' + parent.body)
   add(box, 'div', current.body)
-  add(box, 'button', 'Publish to everyone with the link').onclick =
-    async () => {
-      if (proposal !== current || Date.now() >= current.expires)
-        return discard()
-      try {
-        await publish(current.body, current.reply, true)
-        if (proposal === current) discard()
-      } catch (err) {
-        show(err)
-      }
+  const approve = add(box, 'button', 'Publish to everyone with the link')
+  const reject = add(box, 'button', 'Reject')
+  approve.onclick = async () => {
+    expireProposal()
+    if (proposal !== current || current.approving) return
+    approve.disabled = reject.disabled = current.approving = true
+    try {
+      await publish(current.body, current.reply, true)
+      settle(current, 'published')
+    } catch (err) {
+      if (proposal !== current) return
+      approve.disabled = reject.disabled = current.approving = false
+      expireProposal()
+      show(err)
     }
-  add(box, 'button', 'Reject').onclick = discard
-  return { status: 'pending browser approval' }
+  }
+  reject.onclick = () => {
+    expireProposal()
+    if (!current.approving) settle(current, 'rejected')
+  }
+  return record
 }
 $('#pair').onclick = () => {
   if (bridge) {
@@ -291,6 +389,7 @@ $('#pair').onclick = () => {
   )
   if (!validId(code)) return
   const ws = (bridge = new WebSocket('ws://' + location.host + '/browser'))
+  const agent = { name: 'MCP' }
   ws.onopen = () => ws.send(code)
   ws.onmessage = ({ data }) => {
     if (data === 'paired') {
@@ -298,26 +397,32 @@ $('#pair').onclick = () => {
       return
     }
     try {
-      ws.send(JSON.stringify(tool(JSON.parse(data))))
-    } catch {
-      ws.send(
-        JSON.stringify({
-          error: 'Unavailable or invalid request. Check pending proposals.',
-        }),
-      )
+      const result = tool(JSON.parse(data), agent)
+      ws.send(JSON.stringify(result))
+      observe(agent, result)
+    } catch (error) {
+      ws.send(JSON.stringify(toolError(error)))
     }
   }
   ws.onclose = () => {
     bridge = null
-    if (!proposal?.agent) discard()
+    discard(agent)
     if (!terminal) $('#pair').textContent = 'Connect my AI'
   }
 }
-attachAgent({ getRoom: () => room, getName: () => name, tool, discard })
+attachAgent({
+  getRoom: () => room,
+  getName: () => name,
+  tool,
+  toolError,
+  discard,
+  observe,
+  hideInvite,
+})
 setInterval(() => {
   if (room?.ready) $('#agents').textContent = room.activeAgents().join(' · ')
 
-  if (proposal && Date.now() >= proposal.expires) discard()
+  expireProposal()
   if (room?.synced && room.view().ended) expire()
   else if (room?.d && Date.now() >= hardEnd(room.d)) end('Room expired.')
 }, 1000)

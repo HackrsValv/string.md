@@ -8,6 +8,7 @@ const root = new URL('.', import.meta.url)
 const files = {
   '/': ['text/html', readFileSync(new URL('index.html', root))],
   '/style.css': ['text/css', readFileSync(new URL('../style.css', root))],
+  '/capabilities': ['application/json', JSON.stringify({ mcp: true })],
   '/bundle.js': [
     'text/javascript',
     (

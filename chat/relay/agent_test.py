@@ -6,7 +6,7 @@ import urllib.request as http
 from urllib.error import HTTPError
 from playwright.sync_api import sync_playwright
 
-url='http://127.0.0.1:8899'
+url=os.getenv('STRING_WORKER_URL','http://127.0.0.1:8899')
 fixture=subprocess.Popen(['node','fixture.mjs'],stdout=subprocess.PIPE,text=True)
 relay=fixture.stdout.readline().strip()
 
@@ -34,6 +34,9 @@ try:
     a.fill('[name=title]','Test room')
     a.fill('#relay',relay)
     a.click('#go')
+    a.wait_for_selector('#agent')
+    assert a.locator('#pair').evaluate('(button) => button.hidden')
+    assert json.load(http.urlopen(url+'/capabilities'))=={'mcp':False}
     a.click('#invite')
     b.goto(a.inner_text('#code'))
     b.fill('[name=name]','lempa')
@@ -42,7 +45,7 @@ try:
     a.fill('textarea','Never share my draft')
     a.once('dialog',lambda dialog:dialog.accept())
     a.click('#agent')
-    a.wait_for_function("document.querySelector('#agent-link').textContent.includes('#')")
+    a.wait_for_selector('#copy-agent')
     link,secret=a.inner_text('#agent-link').split('#')
     base=url+'/api/v1/'+link.split('/')[-1]+'/'
     for _ in range(2):
@@ -59,14 +62,52 @@ try:
     assert old['messages']==[] and 'draft' not in str(old)
     assert not request('events/pending?after='+old['cursor'],token)['changed']
     request('proposals',token,{'body':'Should fail','publish':True},422)
-    request('proposals',token,{'body':'Review me'},202)
+    missing='0'*64
+    for field, action, body in (
+        ('before','state?before='+missing,None),
+        ('reply','proposals',{'body':'Invalid reply','reply':missing}),
+    ):
+        error=request(action,token,body,422)
+        assert (error['error'],error['field'],error['retryable'])==('invalid_reference',field,False)
+    created_after=a.evaluate('Date.now()')
+    queued=request('proposals',token,{'body':'Review me'},202)
+    assert queued.get('status')=='pending' and queued.get('id'), queued
+    assert created_after+300000 <= queued['expires'] <= a.evaluate('Date.now()')+300000
     a.wait_for_selector('#pending button')
+    busy=request('proposals',token,{'body':'Another proposal'},409)
+    assert busy['error']=='proposal_pending' and busy['retryable'] is True
+    def changed(state):
+        return request('events/pending?after='+state['cursor'],token)['changed']
+    assert changed(old)
+    pending=request('state',token)
+    assert pending['proposals']==[queued] and not changed(pending)
     assert not b.inner_text('#feed')
     a.click('#pending button:first-of-type')
     b.wait_for_selector('text=Review me')
-    assert request('events/pending?after='+old['cursor'],token)['changed']
+    a.wait_for_selector('#pending button',state='detached')
+    assert changed(pending)
     state=request('state',token)
     assert len(state['messages'])==1 and state['messages'][0]['ai']
+    assert state['proposals']==[dict(queued,status='published')]
+    assert not changed(state) and request('state',token)['proposals']==[]
+    rejected=request('proposals',token,{'body':'Reject me'},202)
+    before_rejection=request('events/pending?after='+state['cursor'],token)
+    a.click('#pending button:text-is("Reject")')
+    assert changed(before_rejection)
+    expiring=request('proposals',token,{'body':'Let this expire'},202)
+    assert len({queued['id'],rejected['id'],expiring['id']})==3
+    # Polling does not consume terminal states, even if a new proposal exists.
+    polled=request('events/pending?after='+state['cursor'],token)
+    original_time=a.evaluate('new Date().toISOString()')
+    a.clock.set_fixed_time(a.evaluate('(ms) => new Date(ms).toISOString()',expiring['expires']))
+    assert changed(polled)
+    settled=request('state',token)
+    a.clock.set_fixed_time(original_time)
+    assert settled['proposals']==[
+        dict(rejected,status='rejected'),dict(expiring,status='expired'),
+    ]
+    assert settled['messages']==state['messages']
+    assert not changed(settled) and request('state',token)['proposals']==[]
     assert a.input_value('textarea')=='Never share my draft'
     request('proposals',token,{'body':'pending','reply':state['messages'][0]['id']},202)
     request('session',token,method='DELETE')
@@ -74,14 +115,15 @@ try:
     request('state',token,status=410)
     a.once('dialog',lambda dialog:dialog.accept())
     a.click('#agent')
-    a.wait_for_function("document.querySelector('#agent-link').textContent.includes('#')")
+    a.wait_for_selector('#copy-agent')
     link,secret=a.inner_text('#agent-link').split('#')
     base=url+'/api/v1/'+link.split('/')[-1]+'/'
     token=request('presence',secret,{'name':'Agent2'})['token']
+    assert request('state',token)['proposals']==[]
     a.click('#agent')
     a.wait_for_selector('text=Agent link disconnected.')
     a.wait_for_timeout(200)
     request('state',token,status=410)
-    print('PASS: HTTP discovery, one-use join, remote presence, read, approval, polling, revoke')
+    print('PASS: Worker pairing visibility, discovery, join, reference errors, proposal lifecycle, polling, revoke')
 finally:
  fixture.terminate()

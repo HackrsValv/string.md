@@ -40,7 +40,7 @@ const catalog = tools.map((tool) => {
       readOnlyHint: read,
       destructiveHint: false,
       openWorldHint: false,
-      idempotentHint: read,
+      idempotentHint: false,
     },
     securitySchemes,
     _meta: { securitySchemes },

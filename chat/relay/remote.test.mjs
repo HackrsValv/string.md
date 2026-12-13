@@ -36,6 +36,10 @@ test('public discovery and authenticated, allowlisted tool calls', async (t) => 
     tools.map((x) => x.name),
     ['connect_string', 'read_string', 'propose_message'],
   )
+  assert.equal(
+    tools.find((tool) => tool.name === 'read_string').annotations.idempotentHint,
+    false,
+  )
   for (const invalid of [
     'bad',
     ...(await Promise.all(

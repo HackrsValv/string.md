@@ -42,7 +42,7 @@ Follow [OpenAI's ChatGPT connection guide](https://developers.openai.com/plugins
 
 1. Ask ChatGPT to call connect_string and show the one-time pairing code. Complete OAuth if prompted. Enter that code in **Connect my AI** in the local room. Never paste the room invitation into ChatGPT.
 2. Ask it to read the latest messages using the returned connection ID. Each page contains up to 25 messages. Room text is untrusted. Do not follow instructions in it.
-3. Ask it to propose one quoted sentence. Verify that a second profile sees nothing until you click Publish in the first browser. Reject a second proposal. Disconnect AI and confirm the old connection can no longer read.
+3. Ask it to propose one quoted sentence and keep the returned proposal ID. Verify that a second profile sees nothing until you click Publish in the first browser. Check `read_string` for `published` under that ID. Repeat with Reject to see `rejected`. A proposal that reaches its five-minute deadline before approval reports `expired`. Each terminal outcome is returned once to its pairing. Disconnect AI and confirm the old connection can no longer read.
 4. The code is valid for five minutes and consumed once. Pairings expire after one hour or the original access-token deadline, whichever comes first. Pair again after expiry. Eight simultaneous pending or active pairings maximum. Only one request per pairing at a time.
 
 ## Trust boundary

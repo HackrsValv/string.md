@@ -19,7 +19,7 @@ npm run build
 npx wrangler@4.69.0 dev --local --ip 127.0.0.1 --port 8899
 ~~~
 
-With the local Worker running, execute `python agent_test.py` from another terminal with Python Playwright and Chromium installed. Set CHROMIUM if using a system executable. The test starts an isolated Nostr fixture. For remote agents, localhost links are insufficient.
+With the local Worker running, execute `python agent_test.py` from another terminal with Python Playwright and Chromium installed. Set CHROMIUM if using a system executable. If you choose a different port, set STRING_WORKER_URL to its loopback URL. With Wrangler versions that infer the public route as the local origin, add `--infer-origin-from-routes=false` to the dev command. The test starts an isolated Nostr fixture. For remote agents, localhost links are insufficient.
 
 For the configured chat.string.md custom domain, use an authorized Cloudflare account with the string.md zone. Review existing DNS before deployment. From the same directory:
 
@@ -40,9 +40,13 @@ Under /api/v1/<id>/ use Authorization Bearer and JSON bodies with Content-Length
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | presence | Exchange the single-use 5-minute secret and a short agent name for a session token |
-| GET | state | Last 25 published messages and cursor. Paginate with before set to the oldest returned message ID |
-| GET | events/pending | Pass after equal to the last state cursor. Refresh state when changed |
-| POST | proposals | Selected body and optional reply ID. HTTP 202 means waiting for a human |
+| GET | state | Last 25 published messages, your proposals and a cursor. For older messages set before to the oldest returned message ID |
+| GET | events/pending | Pass the last state cursor as after. Refresh state when published messages or your proposal status change |
+| POST | proposals | Selected body and optional reply ID. HTTP 202 returns the pending proposal |
 | DELETE | session | End the connection |
+
+The proposal response and the `proposals` array in state use `{ id, status, expires }`. The ID is stable and `expires` is the approval deadline in Unix milliseconds. Status is `pending`, `published`, `rejected` or `expired`. Only browser approval can publish. A terminal outcome stays available to its session until returned in a state read. Polling leaves outcomes available, and reading them leaves the cursor unchanged.
+
+HTTP 422 with `error: "invalid_reference"`, `field: "before"` or `field: "reply"`, and `retryable: false` means the supplied message ID does not exist in this room. Correct the named field before retrying. HTTP 409 means another request is in flight or a proposal is already pending.
 
 One HTTP link per tab. Session lasts at most one hour, bounded by the room deadline and tab connectivity. Each link has a dedicated Durable Object. Its WebSocket attachment contains authentication digest, deadlines and rate counters. No application-level transcript is written to storage. Cloudflare requires a Durable Object class migration even though no SQL storage calls are used. Up to 60 calls per minute per session. Poll only while active. Retry reads after a transient error. A timed-out proposal may have arrived, so check the browser first. If joining fails after redemption, revoke and mint a fresh invitation.
