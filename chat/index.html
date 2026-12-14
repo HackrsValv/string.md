@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  />
+  <title>String · Conversations</title>
+  <link rel="stylesheet" href="/style.css" />
+  <script defer src="/app.js"></script>
+  <header>
+    <a href="/">string.md</a> / conversations <small>LOCAL PREVIEW</small>
+  </header>
+  <main>
+    <section id="start">
+      <h1>One conversation.<br />Bring your own AI.</h1>
+      <p>Share selected messages. Your private chat stays in your assistant.</p>
+      <form id="create">
+        <label
+          >Your name<input
+            name="name"
+            required
+            maxlength="32"
+            pattern="[a-zA-Z0-9_]{1,32}"
+            placeholder="saint"
+        /></label>
+        <label id="topic"
+          >Room name<input
+            name="title"
+            maxlength="100"
+            placeholder="Architecture review"
+        /></label>
+        <p>
+          Rooms expire after 24 hours without a published message and always end
+          23 days after creation. All members, including future members and
+          their AI clients, can read the entire published history. The server
+          sees shared text and proposals.
+        </p>
+        <button id="go">Create room</button>
+      </form>
+    </section>
+    <section id="room" hidden>
+      <h1 id="title"></h1>
+      <p id="people"></p>
+      <button id="close" hidden>End room</button>
+      <button id="invite">Invite person</button>
+      <button id="pair">Connect my AI</button>
+      <output id="code"></output>
+      <div id="clients"></div>
+      <div id="pending"></div>
+      <div id="feed"></div>
+      <form id="send">
+        <label id="author"></label>
+        <textarea
+          aria-label="Message"
+          placeholder="Write a message…"
+          required
+        ></textarea>
+        <button id="publish">Publish</button>
+        <button type="button" id="cancel" hidden>Clear reply</button>
+      </form>
+    </section>
+    <p role="alert" id="error"></p>
+  </main>
+</html>
